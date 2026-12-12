@@ -53,16 +53,23 @@ async function setCursor(metaKey: string, value: string): Promise<void> {
   await db.sync_meta.put({ key: metaKey, value });
 }
 
-// One-time full re-pull per device: the old unpaged reconcile deleted rows
-// locally whose updated_at is already behind the cursor, so they never return.
-// Change the flag value to force another one (docs/frontend-architecture.md).
-const CURSOR_RESET_FLAG = "cursor_reset:paginated-pull";
+// Full re-pull when a release needs one: the incremental cursor never revisits
+// rows that are wrong locally but older than it. Bump CURSOR_RESET_VERSION by 1
+// and add a line below; devices that last ran a lower version reset once.
+// (docs/frontend-architecture.md)
+//   1: old unpaged reconcile deleted rows locally past the 1000-row cap
+const CURSOR_RESET_VERSION = 1;
+const CURSOR_RESET_KEY = "cursor_reset_version";
 
 export async function resetCursorsOnce(): Promise<void> {
-  if (await db.sync_meta.get(CURSOR_RESET_FLAG)) return;
+  const entry = await db.sync_meta.get(CURSOR_RESET_KEY);
+  if (Number(entry?.value ?? 0) >= CURSOR_RESET_VERSION) return;
   const keys = await db.sync_meta.toCollection().primaryKeys();
   await db.sync_meta.bulkDelete(keys);
-  await db.sync_meta.put({ key: CURSOR_RESET_FLAG, value: "1" });
+  await db.sync_meta.put({
+    key: CURSOR_RESET_KEY,
+    value: String(CURSOR_RESET_VERSION),
+  });
 }
 
 function scopeKey(table: string, scope: PullScope): string {

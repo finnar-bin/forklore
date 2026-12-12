@@ -100,7 +100,7 @@ test.describe("Logging", () => {
     await page.getByRole("button", { name: "Log" }).click();
     await expect(page.getByText("Lost Entry", { exact: true })).toBeVisible();
 
-    // Simulate a pre-fix device: row gone locally, cursor kept, no reset flag.
+    // Simulate a pre-fix device: row gone locally, cursor kept, no reset version.
     // String, not a function: tsconfig.e2e.json has no "dom" lib (see
     // card-affordances.spec.ts's header).
     await page.evaluate(
@@ -111,7 +111,7 @@ test.describe("Logging", () => {
           const idb = open.result;
           const tx = idb.transaction(["log_entries", "sync_meta"], "readwrite");
           tx.objectStore("log_entries").clear();
-          tx.objectStore("sync_meta").delete("cursor_reset:paginated-pull");
+          tx.objectStore("sync_meta").delete("cursor_reset_version");
           tx.oncomplete = () => { idb.close(); resolve(); };
           tx.onerror = () => reject(tx.error);
         };
