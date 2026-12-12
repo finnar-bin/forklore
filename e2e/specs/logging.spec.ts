@@ -101,26 +101,21 @@ test.describe("Logging", () => {
     await expect(page.getByText("Lost Entry", { exact: true })).toBeVisible();
 
     // Simulate a pre-fix device: row gone locally, cursor kept, no reset flag.
+    // String, not a function: tsconfig.e2e.json has no "dom" lib (see
+    // card-affordances.spec.ts's header).
     await page.evaluate(
-      () =>
-        new Promise<void>((resolve, reject) => {
-          const open = indexedDB.open("calorie-app");
-          open.onerror = () => reject(open.error);
-          open.onsuccess = () => {
-            const idb = open.result;
-            const tx = idb.transaction(
-              ["log_entries", "sync_meta"],
-              "readwrite",
-            );
-            tx.objectStore("log_entries").clear();
-            tx.objectStore("sync_meta").delete("cursor_reset:paginated-pull");
-            tx.oncomplete = () => {
-              idb.close();
-              resolve();
-            };
-            tx.onerror = () => reject(tx.error);
-          };
-        }),
+      `new Promise((resolve, reject) => {
+        const open = indexedDB.open("calorie-app");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const idb = open.result;
+          const tx = idb.transaction(["log_entries", "sync_meta"], "readwrite");
+          tx.objectStore("log_entries").clear();
+          tx.objectStore("sync_meta").delete("cursor_reset:paginated-pull");
+          tx.oncomplete = () => { idb.close(); resolve(); };
+          tx.onerror = () => reject(tx.error);
+        };
+      })`,
     );
     await page.reload();
     await expect(page.getByText("Lost Entry", { exact: true })).toBeVisible();
