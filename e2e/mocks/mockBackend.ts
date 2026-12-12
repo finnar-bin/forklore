@@ -18,6 +18,8 @@ interface AuthUser {
   password: string;
 }
 
+const MAX_ROWS = 1000;
+
 const TABLES = [
   "profiles",
   "groups",
@@ -470,6 +472,8 @@ export class MockBackend {
     // every entry, not just the first, or secondary sort columns silently
     // vanish.
     let order: Array<{ column: string; ascending: boolean }> = [];
+    let limit: number | undefined;
+    let offset = 0;
     for (const [key, raw] of url.searchParams.entries()) {
       if (key === "select") {
         select = raw;
@@ -482,7 +486,14 @@ export class MockBackend {
         });
         continue;
       }
-      if (key === "limit" || key === "offset") continue;
+      if (key === "limit") {
+        limit = Number(raw);
+        continue;
+      }
+      if (key === "offset") {
+        offset = Number(raw);
+        continue;
+      }
       const dot = raw.indexOf(".");
       const op = dot === -1 ? "eq" : raw.slice(0, dot);
       const rawValue = dot === -1 ? raw : raw.slice(dot + 1);
@@ -507,6 +518,10 @@ export class MockBackend {
           return 0;
         });
       }
+
+      // Mirrors PostgREST's max_rows cap so unpaged reads fail like production.
+      const cap = Math.min(limit ?? Infinity, MAX_ROWS);
+      rows = rows.slice(offset, offset + cap);
 
       const embed = EMBEDS[table];
       const embeddedRelation = embed

@@ -1,6 +1,77 @@
 import { test, expect } from "../fixtures";
 
 test.describe("Logging", () => {
+  // The mock caps unpaged reads at 1000 rows like PostgREST's max_rows; an
+  // unpaged pull used to truncate the id list and delete the new entry locally.
+  test("keeps a new entry after a pull when the group has over 1000 log entries", async ({
+    page,
+    loginAsSeededUser,
+    backend,
+    seededUser,
+  }) => {
+    for (let i = 0; i < 1026; i++) {
+      backend.seedRow("log_entries", {
+        group_id: seededUser.groupId,
+        logged_for: seededUser.id,
+        created_by: seededUser.id,
+        source_ingredient_id: null,
+        source_recipe_id: null,
+        name: `Old Entry ${i}`,
+        kcal: 10,
+        quantity: 1,
+        unit: "g",
+        meal_type: null,
+        logged_at: "2020-01-01",
+      });
+    }
+    backend.seedRow("ingredients", {
+      group_id: seededUser.groupId,
+      created_by: seededUser.id,
+      updated_by: null,
+      name: "Big Group Oats",
+      brand: null,
+      quantity: 100,
+      unit: "g",
+      kcal: 389,
+      photo_url: null,
+      is_community: false,
+    });
+    await loginAsSeededUser();
+
+    await page.getByRole("button", { name: "Log" }).click();
+    await page.getByRole("button", { name: "Log an entry" }).click();
+    await page
+      .getByRole("combobox", {
+        name: "Search ingredients & recipes",
+        exact: true,
+      })
+      .click();
+    await page.getByRole("option", { name: /Big Group Oats/ }).click();
+    await page.getByLabel("Quantity eaten").fill("50");
+    await page.getByRole("button", { name: "Log this ingredient" }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect
+      .poll(() =>
+        backend.rows("log_entries").some((e) => e.name === "Big Group Oats"),
+      )
+      .toBe(true);
+
+    // Reload forces a fresh pull + reconcileDeletes against the full table.
+    const reconciled = page.waitForResponse(
+      (r) =>
+        r.url().includes("/log_entries") &&
+        r.url().includes("select=id") &&
+        r.request().method() === "GET",
+    );
+    await page.reload();
+    await reconciled;
+    // Let the reconcile's local delete (if any) land before asserting.
+    await page.waitForTimeout(500);
+    await expect(
+      page.getByText("Big Group Oats", { exact: true }),
+    ).toBeVisible();
+  });
+
   test("logs an ingredient eaten and shows it on the daily log", async ({
     page,
     loginAsSeededUser,

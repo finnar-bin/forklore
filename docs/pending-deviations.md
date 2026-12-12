@@ -1355,3 +1355,11 @@ That photo is resolved live off the entry's still-existing source row rather tha
 **Why:** Requested directly after hands-on use.
 
 **Not yet verified:** on a real phone, confirm the add ingredient/recipe/log-weight dialogs' buttons stay reachable by scrolling with the keyboard open, and the log dialog's dropdown has usable height.
+
+## Fix: paginate sync pulls past PostgREST's 1000-row cap (reported directly, 2026-12-12)
+
+**Deviation:** `src/sync/pull.ts` read every table with one unpaged `select`, so on any group with more than 1000 rows in a table the response was silently truncated (`max_rows = 1000`). `reconcileDeletes` then read the truncated id list as "deleted server-side" and bulk-deleted real rows from Dexie, including a just-logged entry whose outbox item had already drained. Every pull query (the cursor pull, the id reconcile, and both community-ingredient queries) now pages with `.order("id").range(...)` until a short page, and a failed page throws before any local delete. `e2e/mocks/mockBackend.ts` now honors `limit`/`offset` and caps unpaged reads at 1000 like PostgREST.
+
+**Why:** Reported directly: in one production group a new log entry appeared, then vanished after the `log_entries` GET while still present in Postgres. That group has 1026 log entries.
+
+**Not yet verified:** no database change. `logging.spec.ts` ("keeps a new entry after a pull when the group has over 1000 log entries") fails without the fix and passes with it. Not confirmed against the real affected group: log an entry there and check it survives a reload. `card-affordances.spec.ts` (LogEntryCard hover) and one flaky `ui-flows.spec.ts` mobile test fail on a clean checkout too.
