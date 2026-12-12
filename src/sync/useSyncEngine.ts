@@ -3,7 +3,12 @@ import { useAppStore } from "../store/useAppStore";
 import { useSyncStore } from "../store/useSyncStore";
 import { fetchMyGroups } from "../features/groups/api";
 import { drainPendingOutbox } from "./outbox";
-import { pullCommunityIngredients, pullScope, type PullScope } from "./pull";
+import {
+  pullCommunityIngredients,
+  pullScope,
+  resetCursorsOnce,
+  type PullScope,
+} from "./pull";
 
 // Not specified by any doc — 60s balances catching another-device's changes
 // reasonably promptly against not hammering Supabase while the tab is just
@@ -60,6 +65,7 @@ export function useSyncEngine(): void {
     // below don't re-drain, so only this initial-mount ordering changes.
     void (async () => {
       await drainPendingOutbox();
+      await resetCursorsOnce();
       void runPull();
     })();
 

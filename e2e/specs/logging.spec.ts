@@ -72,6 +72,60 @@ test.describe("Logging", () => {
     ).toBeVisible();
   });
 
+  // A device that already lost an entry to the old reconcile bug has a cursor
+  // ahead of that row's updated_at, so only a one-time cursor reset recovers it.
+  test("recovers an entry deleted locally by the old bug after a cursor reset", async ({
+    page,
+    loginAsSeededUser,
+    backend,
+    seededUser,
+  }) => {
+    const today = new Date();
+    const logged_at = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+    backend.seedRow("log_entries", {
+      group_id: seededUser.groupId,
+      logged_for: seededUser.id,
+      created_by: seededUser.id,
+      source_ingredient_id: null,
+      source_recipe_id: null,
+      name: "Lost Entry",
+      kcal: 100,
+      quantity: 1,
+      unit: "g",
+      meal_type: null,
+      logged_at,
+      updated_at: "2020-01-01T00:00:00.000Z",
+    });
+    await loginAsSeededUser();
+    await page.getByRole("button", { name: "Log" }).click();
+    await expect(page.getByText("Lost Entry", { exact: true })).toBeVisible();
+
+    // Simulate a pre-fix device: row gone locally, cursor kept, no reset flag.
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          const open = indexedDB.open("calorie-app");
+          open.onerror = () => reject(open.error);
+          open.onsuccess = () => {
+            const idb = open.result;
+            const tx = idb.transaction(
+              ["log_entries", "sync_meta"],
+              "readwrite",
+            );
+            tx.objectStore("log_entries").clear();
+            tx.objectStore("sync_meta").delete("cursor_reset:paginated-pull");
+            tx.oncomplete = () => {
+              idb.close();
+              resolve();
+            };
+            tx.onerror = () => reject(tx.error);
+          };
+        }),
+    );
+    await page.reload();
+    await expect(page.getByText("Lost Entry", { exact: true })).toBeVisible();
+  });
+
   test("logs an ingredient eaten and shows it on the daily log", async ({
     page,
     loginAsSeededUser,

@@ -53,6 +53,17 @@ async function setCursor(metaKey: string, value: string): Promise<void> {
   await db.sync_meta.put({ key: metaKey, value });
 }
 
+// One-time full re-pull per device: the old unpaged reconcile deleted rows
+// locally whose updated_at is already behind the cursor, so they never return.
+const CURSOR_RESET_FLAG = "cursor_reset:paginated-pull";
+
+export async function resetCursorsOnce(): Promise<void> {
+  if (await db.sync_meta.get(CURSOR_RESET_FLAG)) return;
+  const keys = await db.sync_meta.toCollection().primaryKeys();
+  await db.sync_meta.bulkDelete(keys);
+  await db.sync_meta.put({ key: CURSOR_RESET_FLAG, value: "1" });
+}
+
 function scopeKey(table: string, scope: PullScope): string {
   return `${table}:group:${scope.groupId}`;
 }
