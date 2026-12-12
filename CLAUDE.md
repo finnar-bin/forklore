@@ -61,6 +61,8 @@ Plain single-table ownership-checked CRUD is handled by RLS, not an application 
 
 Every read goes through Dexie (`dexie-react-hooks`'s `useLiveQuery`); every write lands in Dexie immediately and is queued in an `outbox` table, drained to Supabase by a sync worker with exponential backoff, distinguishing transient errors (retry, eventually `waiting_for_connectivity`, auto re-armed on the browser `online` event) from permanent errors (surfaced immediately as `failed`, never retried). Conflicts resolve last-write-wins on `updated_at`. See `frontend-architecture.md` for the full flow and code sketch before touching `src/sync/`.
 
+The pull is incremental (per-scope `updated_at` cursors in Dexie's `sync_meta`), so rows that are wrong or missing locally but older than the cursor never come back on their own. To force every device to do one full re-pull after a sync bug, change the flag value behind `resetCursorsOnce()` in `src/sync/pull.ts` (see "Forcing a full re-pull" in `frontend-architecture.md`). It's manual on purpose, not per release; only bump it when a release fixes a bug that leaves local data wrong.
+
 ### Photos
 
 Compressed/converted to WebP client-side (`browser-image-compression`) before upload; stored in a public Cloudflare R2 bucket (not Supabase Storage), never processed server-side. The Edge Function only ever hands out a presigned upload URL — it never touches file bytes.
