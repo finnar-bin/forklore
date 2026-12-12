@@ -174,6 +174,17 @@ window.addEventListener("online", () => {
 });
 ```
 
+### Forcing a full re-pull (cursor reset)
+
+The pull is incremental: `pullTable` only fetches rows with `updated_at` newer than the per-scope cursor stored in Dexie's `sync_meta` (`<table>:group:<id>`, `ingredients:community`). A row that is wrong or missing locally but older than the cursor is never re-fetched. After a sync bug leaves local data wrong, ship a manual reset:
+
+- `resetCursorsOnce()` (`src/sync/pull.ts`, called from `useSyncEngine.ts` after the first outbox drain) deletes every `sync_meta` entry once per device, then writes a flag (`CURSOR_RESET_FLAG`) so it never runs again. The next pull has no cursor, so it fetches everything.
+- **To trigger another one, change the flag's value** (e.g. `cursor_reset:paginated-pull` to `cursor_reset:<short-reason>`). Every device re-pulls once on its next load of that version.
+- It is deliberately manual, not per release: a full pull re-downloads every row for every group, which is wasteful when nothing in sync changed. Only bump it for a release that fixes a bug leaving local data wrong.
+- A failed full pull is safe: the cursors are already cleared, and a cursor is only written after a successful pull, so the next pull is still a full one.
+- No bump is needed for a new device, after logout (which deletes the whole Dexie database, see below), or after clearing site data: those start with no cursors anyway. Logging out and back in is also a per-device workaround.
+- Covered by the "recovers an entry deleted locally..." case in `e2e/specs/logging.spec.ts`, which also shows how to simulate a pre-fix device (row gone, cursor kept, flag removed).
+
 ### Logout behavior
 
 Logging out **clears the entire local Dexie database** — forces a fresh sync on next login rather than risking a different user on the same device briefly seeing stale cached data.

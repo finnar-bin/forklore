@@ -55,6 +55,7 @@ async function setCursor(metaKey: string, value: string): Promise<void> {
 
 // One-time full re-pull per device: the old unpaged reconcile deleted rows
 // locally whose updated_at is already behind the cursor, so they never return.
+// Change the flag value to force another one (docs/frontend-architecture.md).
 const CURSOR_RESET_FLAG = "cursor_reset:paginated-pull";
 
 export async function resetCursorsOnce(): Promise<void> {
