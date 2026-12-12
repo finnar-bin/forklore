@@ -20,6 +20,30 @@ interface TableSyncConfig {
   cursorColumn: "updated_at" | "created_at";
 }
 
+// Under PostgREST's default max_rows (1000), so a page is never silently cut.
+const PAGE_SIZE = 1000;
+
+// Walks a query page by page; a bare select is capped server-side and would
+// otherwise look complete.
+async function fetchAllPages<T>(
+  buildPage: (
+    from: number,
+    to: number,
+  ) => PromiseLike<{
+    data: T[] | null;
+    error: Error | null;
+  }>,
+): Promise<T[]> {
+  const rows: T[] = [];
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const { data, error } = await buildPage(from, from + PAGE_SIZE - 1);
+    if (error) throw error;
+    const page = data ?? [];
+    rows.push(...page);
+    if (page.length < PAGE_SIZE) return rows;
+  }
+}
+
 async function getCursor(metaKey: string): Promise<string | null> {
   const entry = await db.sync_meta.get(metaKey);
   return entry?.value ?? null;
@@ -80,14 +104,17 @@ async function reconcileDeletes(
   config: TableSyncConfig,
   scope: PullScope,
 ): Promise<void> {
-  const idQuery = supabase
-    .from(config.table)
-    .select("id")
-    .eq("group_id", scope.groupId);
-
-  const { data, error } = await idQuery;
-  if (error) throw error;
-  const serverIds = new Set((data ?? []).map((row) => row.id as string));
+  // Must be the complete id set: a truncated list would read as "deleted
+  // server-side" and wipe real rows locally. A failed page throws before any delete.
+  const data = await fetchAllPages((from, to) =>
+    supabase
+      .from(config.table)
+      .select("id")
+      .eq("group_id", scope.groupId)
+      .order("id")
+      .range(from, to),
+  );
+  const serverIds = new Set(data.map((row) => row.id as string));
 
   const table = db.table(config.table);
   // Mirrors pullTable's own scope filter above, not any particular screen's
@@ -114,18 +141,18 @@ async function pullTable(
   // timestamp was recorded.
   const syncStartedAt = new Date().toISOString();
 
-  let query = supabase
-    .from(config.table)
-    .select("*")
-    .eq("group_id", scope.groupId);
-  if (lastSyncedAt) {
-    query = query.gt(config.cursorColumn, lastSyncedAt);
-  }
+  const data = await fetchAllPages((from, to) => {
+    let query = supabase
+      .from(config.table)
+      .select("*")
+      .eq("group_id", scope.groupId);
+    if (lastSyncedAt) {
+      query = query.gt(config.cursorColumn, lastSyncedAt);
+    }
+    return query.order("id").range(from, to);
+  });
 
-  const { data, error } = await query;
-  if (error) throw error;
-
-  if (data && data.length > 0) {
+  if (data.length > 0) {
     // db.table() is untyped (Table<any, any>) — bulkPut accepts the raw rows
     // as-is, same shape Dexie's own typed EntityTable would expect.
     await db.table(config.table).bulkPut(data);
@@ -165,27 +192,33 @@ export async function pullCommunityIngredients(): Promise<void> {
   const lastSyncedAt = await getCursor(metaKey);
   const syncStartedAt = new Date().toISOString();
 
-  let query = supabase.from("ingredients").select("*").eq("is_community", true);
-  if (lastSyncedAt) {
-    query = query.gt("updated_at", lastSyncedAt);
-  }
+  const data = await fetchAllPages((from, to) => {
+    let query = supabase
+      .from("ingredients")
+      .select("*")
+      .eq("is_community", true);
+    if (lastSyncedAt) {
+      query = query.gt("updated_at", lastSyncedAt);
+    }
+    return query.order("id").range(from, to);
+  });
 
-  const { data, error } = await query;
-  if (error) throw error;
-
-  if (data && data.length > 0) {
+  if (data.length > 0) {
     await db.ingredients.bulkPut(data);
   }
 
   // Same reconciliation as pullTable/reconcileDeletes above, but is_community
   // isn't an indexed Dexie field, so this filters in JS instead of via
   // .where(). This scope has no owner/group query to reuse.
-  const { data: idData, error: idError } = await supabase
-    .from("ingredients")
-    .select("id")
-    .eq("is_community", true);
-  if (idError) throw idError;
-  const serverIds = new Set((idData ?? []).map((row) => row.id as string));
+  const idData = await fetchAllPages((from, to) =>
+    supabase
+      .from("ingredients")
+      .select("id")
+      .eq("is_community", true)
+      .order("id")
+      .range(from, to),
+  );
+  const serverIds = new Set(idData.map((row) => row.id as string));
 
   const localRows = await db.ingredients
     .filter((row) => row.is_community === true)
